@@ -23,7 +23,10 @@ RUN gcc -O3 -Wall -s -o wrapper wrapper.c cmdline.c && file wrapper
 # STAGE 2: Compila il backend apmyx (Go, nativo sulla piattaforma target)
 # =============================================================================
 FROM --platform=$TARGETPLATFORM golang:1.26-trixie AS apmyx-builder
-RUN git clone --depth 1 https://github.com/rwnk-12/apmyx-gui.git /src
+# Pin v1.0.2: da ottobre 2026 upstream è passato a un backend Python (niente più Go).
+# v1.0.2 (commit 5896d6f, 11 lug 2026) è esattamente il codice con cui era buildata
+# l'immagine funzionante di settembre 2026. NON rimuovere il pin.
+RUN git clone --depth 1 --branch v1.0.2 https://github.com/rwnk-12/apmyx-gui.git /src
 WORKDIR /src/backend
 RUN go build -o /out/apmyx .
 
