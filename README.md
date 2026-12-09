@@ -1,22 +1,22 @@
 # Apple Music Unified
 
-Container Docker multi-arch (**ARM64 + AMD64**) che scarica musica da Apple Music in **ALAC / Hi-Res Lossless / Dolby Atmos / AAC** tramite una **interfaccia web**.
+Container Docker multi-arch (**ARM64 + AMD64**) che scarica musica da Apple Music in **ALAC / Hi-Res Lossless** tramite una **interfaccia web**, con **conversione on-demand in FLAC o MP3**.
 
-Nessuna emulazione QEMU. Tutto gira **nativo** sulla tua architettura: ARM64 (Raspberry Pi 4/5, Apple Silicon, server ARM, OMV) oppure AMD64 (Intel, AMD, PC desktop, NAS x86).
+Nessuna emulazione QEMU, né in build né a runtime. Tutto gira **nativo** sulla tua architettura: ARM64 (Raspberry Pi 4/5, Apple Silicon, server ARM, OMV) oppure AMD64 (Intel, AMD, PC desktop, NAS x86). La CI builda su runner nativi per entrambe le architetture.
 
 ---
 
 ## Caratteristiche
 
-- 🍎 **Download Apple Music** in ALAC, Hi-Res 24/192, Dolby Atmos, AAC
+- 🍎 **Download Apple Music** in ALAC e Hi-Res 24/192 (sempre lossless nativo, nessuna conversione automatica)
 - 🌐 **Web UI integrata** (porta 8080): incolla URL, scegli qualità, guarda il progresso in tempo reale
 - 🎯 **Supporto artisti**: risolve la discografia e permette di selezionare quali album scaricare
 - 💾 **Organizzazione automatica**: `Artista/Album/NN. Titolo.m4a` con copertina e tag completi
-- ⚡ **Multi-arch nativo**: compilato da sorgente per aarch64 e x86_64, nessuna emulazione
+- 🎼 **Conversione on-demand**: pulsante dedicato "Converti ALAC" → scegli tu **se, quando e come** convertire (FLAC o MP3 320k)
+- ⚡ **Multi-arch nativo**: build CI su runner nativi ARM64 e AMD64, nessuna emulazione
 - 📦 **Single container**: wrapper + downloader + web UI in un'unica immagine
 - 🔐 **Setup guidato da browser**: al primo avvio un wizard chiede email, password, 2FA e token
 - 💿 **Persistenza dei token**: dopo il primo login, i riavvii non richiedono più credenziali
-- 🎼 **Conversione FLAC opzionale**: post-processing ffmpeg con copertina e tag preservati
 - 🐳 **Deploy con un compose**: pronto per Portainer, OMV, qualsiasi host Docker
 
 ---
@@ -24,12 +24,14 @@ Nessuna emulazione QEMU. Tutto gira **nativo** sulla tua architettura: ARM64 (Ra
 ## Stack tecnico
 
 | Componente | Descrizione |
-|------------|-------------|
+| --- | --- |
 | **Wrapper** | WorldObservationLog/wrapper compilato da sorgente per ARM64 e AMD64 |
-| **Downloader** | apmyx (Go, backend nativo multi-arch) |
+| **Downloader** | apmyx (Go, backend nativo multi-arch, pinnato al tag **v1.0.2**) |
 | **Web UI** | Flask + JavaScript |
-| **Post-processing** | FFmpeg + MP4Box (GPAC via Homebrew) |
-| **Build** | GitHub Actions multi-arch (ARM64 + AMD64) |
+| **Post-processing** | FFmpeg (conversione FLAC/MP3) + MP4Box (GPAC via Homebrew) |
+| **Build** | GitHub Actions: job paralleli su runner nativi (ARM64 + AMD64), cache per architettura, merge dei manifest |
+
+> **Nota sul pin apmyx**: da ottobre 2026 il repository upstream `rwnk-12/apmyx-gui` è passato a un backend Python. Il tag `v1.0.2` (commit `5896d6f`, luglio 2026) è l'ultima versione con backend Go compatibile con questa immagine. **Non rimuovere il pin nel Dockerfile.**
 
 ---
 
@@ -108,25 +110,35 @@ Al termine, il container parte in modalità servizio e i token vengono salvati i
 
 ## Uso
 
-Nella Web UI puoi:
+Il flusso è diviso in due momenti distinti: **download** e **conversione**.
 
-- **Incollare un URL Apple Music** (brano, album, playlist o artista)
-- **Scegliere la qualità**: Lossless, Hi-Res 24/192, AAC 256k, Dolby Atmos
-- **Scegliere il formato di output**: ALAC (.m4a), FLAC (convertito), oppure entrambi
-- **Per gli artisti**: selezionare dalla lista quali album scaricare
-- **Vedere il progresso** in tempo reale con barra e log completo
+### Download
+
+- **Incolla un URL Apple Music** (brano, album, playlist o artista)
+- **Scegli la qualità**: Hi-Res 24/192 oppure Lossless
+- **Per gli artisti**: seleziona dalla lista quali album scaricare
+- **Vedi il progresso** in tempo reale con barra e log completo
+
+Il download produce **sempre e solo file ALAC** (`.m4a`) in `/downloads/ALAC/Artista/Album/`. Nessuna conversione automatica, mai.
+
+### Conversione (on-demand)
+
+Quando vuoi, scegli il formato dal menu **"Converti in"** e premi **"Converti ALAC"**:
+
+- Converte **tutto** ciò che si trova in `/downloads/ALAC` (non solo l'ultimo download)
+- Destinazione: `/downloads/FLAC/...` oppure `/downloads/MP3/...`, stessa struttura `Artista/Album`
+- Barra di progresso per file
+- Al termine, **se non ci sono errori**, la cartella `/downloads/ALAC` viene eliminata (è solo un volano). Se anche un solo file fallisce, la cartella e i sorgenti restano intatti per un nuovo tentativo
 
 ### Formati di output
 
 | Formato | Descrizione |
-|---------|-------------|
-| **ALAC** | File `.m4a` nativo (default Apple Music) |
-| **FLAC** | Conversione lossless con `ffmpeg`, copertina ridimensionata a 1400×1400, tag e testi preservati. Il file ALAC di partenza viene eliminato dopo la conversione |
-| **ALAC + FLAC** | Mantiene entrambi i formati |
+| --- | --- |
+| **ALAC** | File `.m4a` nativo (default Apple Music), cartella `/downloads/ALAC` |
+| **FLAC** | Conversione lossless con `ffmpeg`: frequenza nativa preservata, copertina ridimensionata a 1400×1400, tag e testi preservati |
+| **MP3** | Conversione con `ffmpeg` (libmp3lame): **320 kbps CBR, 44.1 kHz**, tag ID3v2.3 e copertina. Nota: i testi LRC embedded non sono garantiti nel passaggio a MP3 (limite del muxer ffmpeg); tag standard e copertina sì |
 
-La conversione FLAC lavora solo sui **file appena scaricati**, non tocca la libreria esistente.
-
-I file vengono salvati in `/downloads/ALAC/Artista/Album/` (o `/downloads/FLAC/...`) con permessi `1000:1000` (o i valori `PUID`/`PGID` configurati).
+I file vengono salvati con permessi `1000:1000` (o i valori `PUID`/`PGID` configurati).
 
 ---
 
@@ -139,11 +151,13 @@ Il wrapper di decrittografia mantiene una sessione con Apple che, dopo diversi g
 Avvii il container solo quando devi scaricare qualcosa, poi lo fermi.
 
 **Vantaggi:**
+
 - Zero consumo di risorse quando spento
 - Nessun rischio di sessione scaduta (il wrapper non resta mai attivo a lungo)
 - Nessuna configurazione aggiuntiva
 
 **Flusso:**
+
 1. Nella UI di OMV: **Services → Compose → apple-music → Up** (o `sudo docker start apple-music`)
 2. Attendi 20-30 secondi che il wrapper faccia login e vada in ascolto
 3. Apri la Web UI, scarica quello che ti serve
@@ -195,16 +209,16 @@ services:
 
 **Come funziona:** ogni 60 secondi Docker verifica che la Web UI risponda. Dopo 3 fallimenti consecutivi il container viene marcato `unhealthy`. `autoheal` lo rileva e lo riavvia automaticamente, ripristinando la sessione del wrapper.
 
-**Alternativa senza autoheal:** un cron job sul host che riavvia il container ogni 24 ore.
+**Alternativa senza autoheal:** un cron job sul host che riavvii il container ogni 24 ore.
 
-```bash
+```
 0 4 * * * /usr/bin/docker restart apple-music
 ```
 
 ### Quale scegliere
 
 | Modalità | Quando usarla | Complessità |
-|----------|---------------|-------------|
+| --- | --- | --- |
 | **On-demand** | Uso manuale, scarichi occasionali | Bassa |
 | **Always-on + autoheal** | Download automatici, uso frequente | Alta |
 | **Always-on + cron restart** | Always-on ma senza container extra | Media |
@@ -213,11 +227,11 @@ services:
 
 ## Aggiornamenti
 
-L'immagine viene **buildata automaticamente** ad ogni push su `main` tramite GitHub Actions, con supporto multi-arch (ARM64 + AMD64).
+L'immagine viene **buildata automaticamente** ad ogni push su `main` tramite GitHub Actions, su runner nativi per ARM64 e AMD64 (nessuna emulazione).
 
 ### Con watchtower
 
-Se hai [watchtower](https://github.com/nickfedor/watchtower) attivo sull'host:
+Se hai watchtower attivo sull'host:
 
 ```yaml
 services:
